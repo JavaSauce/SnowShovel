@@ -377,6 +377,7 @@ public class SnowShovel {
         Map<LibraryDownload, DownloadTask> libraryDownloads = new HashMap<>();
 
         var gitTagAllBarrier = new BarrierTask("gitTagAllBarrier");
+        Task lastCommit = null;
         for (var version : runRequest.versions()) {
             var id = version.id();
             var manifest = versionSet.getManifest(id);
@@ -439,6 +440,17 @@ public class SnowShovel {
                 task.branch.set(branchName);
                 task.clean.set(true);
             });
+            // This is for the probable universe where the Decompiler finishes before the last series of git checkouts/commits.
+            // In that entirely theoretical universe, since this chain of git tasks are only scheduled once the prior one finishes
+            // and the order of scheduling is FIFO, we could in theory attempt to inter mix these git operations, when they all share
+            // a single repo working directory.
+            // The solution here is to make this versions chain of git tasks depend on the prior versions chain.
+            // TODO there is perhaps some strict ordering guarantees we can provide in the task system so this
+            //      can just be an emergent property of assembling the tasks.
+            //      Something like Gradle's `mustRunAfter` or `finalizedBy`?
+            if (lastCommit != null) {
+                checkoutBranchTask.dependsOn(lastCommit);
+            }
 
             var copyTask = CopyTask.create("copyDecompileResults_" + id, GIT_EXECUTOR, task -> {
                 task.dependsOn(checkoutBranchTask);
@@ -467,6 +479,7 @@ public class SnowShovel {
                 task.tagName.set(Optional.of("temp/" + branchName));
             });
             gitTagAllBarrier.dependsOn(commitTask);
+            lastCommit = commitTask;
         }
 
         var pushAllTagsBarrier = new BarrierTask("pushAllTags");
